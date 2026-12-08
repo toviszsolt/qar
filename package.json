@@ -60,16 +60,16 @@
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
-    "esbuild": "^0.28.1",
-    "jest": "^30.4.2",
+    "esbuild": "^0.28.2",
+    "jest": "^30.5.2",
     "jest-esbuild": "^0.4.0"
   },
   "overrides": {
-    "picomatch": "^4.0.5",
-    "minimatch": "^10.2.5"
+    "picomatch": "^4.0.7",
+    "minimatch": "^11.0.12"
   },
   "resolutions": {
-    "picomatch": "^4.0.5",
-    "minimatch": "^10.2.5"
+    "picomatch": "^4.0.7",
+    "minimatch": "^11.0.12"
   }
 }
