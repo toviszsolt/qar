@@ -3,11 +3,18 @@
   "version": "1.1.2",
   "description": "MongoDB-style queries for plain JavaScript arrays.",
   "keywords": [
+    "mongodb",
+    "mongo",
+    "nosql",
     "query",
     "array",
-    "mongodb",
+    "in-memory",
     "filter",
-    "json"
+    "aggregate",
+    "aggregation",
+    "pipeline",
+    "json",
+    "projection"
   ],
   "author": {
     "name": "Zsolt Tovis",
@@ -39,7 +46,8 @@
     "provenance": true
   },
   "files": [
-    "dist/*"
+    "dist/*",
+    "USE-CASES.md"
   ],
   "main": "./dist/qar.cjs",
   "module": "./dist/qar.js",

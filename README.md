@@ -18,7 +18,7 @@ MongoDB-style queries for plain JavaScript arrays. Simple, lightweight, and perf
 
 ## Table of Contents
 
-[[Use&nbsp;Cases](#use-cases)] [[Why&nbsp;Qar?](#why-qar)] [[Installation](#installation)] [[Quick&nbsp;Start](#quick-start)] [[API&nbsp;Reference](#api-reference)] [[Query&nbsp;Operators](#query-operators)] [[Nested&nbsp;Properties](#nested-properties)] [[Field&nbsp;Projection](#field-projection)] [[Aggregation&nbsp;Pipeline](#aggregation-pipeline)] [[Index&nbsp;Optimization&nbsp;(Large&nbsp;Datasets)](#index-optimization-large-datasets)] [[$skip&nbsp;Stage](#skip-stage)] [[$lookup&nbsp;Stage&nbsp;(Join)](#lookup-stage-join)] [[Examples](#examples)] [[Advanced&nbsp;Examples](#advanced-examples)] [[Why&nbsp;Qar&nbsp;over&nbsp;alternatives?](#why-qar-over-alternatives)] [[TypeScript](#typescript)] [[Browser&nbsp;Support](#browser-support)] [[Guidelines](#guidelines)] [[License](#license)]
+[[Why&nbsp;Qar?](#why-qar)] [[Use&nbsp;Cases](#use-cases)] [[Installation](#installation)] [[Quick&nbsp;Start](#quick-start)] [[API&nbsp;Reference](#api-reference)] [[Query&nbsp;Operators](#query-operators)] [[Nested&nbsp;Properties](#nested-properties)] [[Field&nbsp;Projection](#field-projection)] [[Aggregation&nbsp;Pipeline](#aggregation-pipeline)] [[Index&nbsp;Optimization&nbsp;(Large&nbsp;Datasets)](#index-optimization-large-datasets)] [[$skip&nbsp;Stage](#skip-stage)] [[$lookup&nbsp;Stage&nbsp;(Join)](#lookup-stage-join)] [[Examples](#examples)] [[Advanced&nbsp;Examples](#advanced-examples)] [[Why&nbsp;Qar&nbsp;over&nbsp;alternatives?](#why-qar-over-alternatives)] [[TypeScript](#typescript)] [[Browser&nbsp;Support](#browser-support)] [[Guidelines](#guidelines)] [[License](#license)]
 
 ## Sponsoring
 
@@ -28,18 +28,9 @@ If you find this project useful, please consider sponsoring me by:
 
 </div>
 
-## Use Cases
-
-- Query static JSON data in modern JS apps
-- Next.js/React/Vue/Node developers working with static JSON data
-- Frontend developers who need pipeline analytics
-- Backend developers needing in-memory querying without a database
-- Filter and search arrays of objects without a database
-- Perform complex data transformations with aggregation pipelines
-
 ## Why Qar?
 
-When you have a JSON file or an array of objects and need to filter, search, or query them with MongoDB-style syntax - without setting up a database.
+Qar runs MongoDB-style queries and aggregation pipelines over arrays of plain JavaScript values and objects. It is useful whenever data already lives in memory — API responses, JSON files, configuration objects, reports, event streams or test fixtures — and you need to filter, search or aggregate it with MongoDB-style syntax without setting up a database.
 
 ```javascript
 import Qar from 'qarjs';
@@ -65,6 +56,22 @@ products.aggregate([
 // Get unique values
 products.distinct('category'); // => ['electronics', 'clothing', 'books']
 ```
+
+## Use Cases
+
+Qar fits any workflow that already holds data in memory as an array of plain JavaScript objects. The main categories:
+
+- **Business and enterprise:** CRM records, ERP orders, HR skills, project tasks, procurement offers, financial summaries.
+- **Developer infrastructure:** configuration engines, feature flags, permission checks, test data, mock APIs, event processing.
+- **Data processing and integration:** access-log analysis, API payload normalization, data validation, duplicate detection.
+- **E-commerce:** product catalogs, recommendations, cart and order analysis, price and stock checks, product attributes.
+- **Content and media:** headless CMS documents, multilingual content, taxonomies, media metadata, document versions, content quality.
+- **Analytics and reporting:** dashboards, time series, pivot-style grouping, KPIs, Top N lists, histograms.
+- **IoT and sensor data:** readings, device state, threshold monitoring, device groups, telemetry statistics.
+- **Knowledge graphs and structured relationships:** object relationships, connection counts, hierarchies, category trees, `$lookup` joins.
+- **Specialized domains:** GIS attributes, game inventory, marketing segments, monitoring, ETL, workflow queues.
+
+See [USE-CASES.md](./USE-CASES.md) for 49 runnable, copy-paste examples with input data, the Qar call and expected output comments, plus a short guide on when Qar fits and when a database is the better tool.
 
 ## Installation
 
@@ -408,6 +415,14 @@ collection.find({ 'address.city': 'New York' }).toArray();
 // => [{ name: 'Alice', ... }]
 ```
 
+## Behavior Guarantees
+
+- **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a result never changes the collection, with or without an index hint.
+- **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid operand shapes (for example a non-array `$in` value) evaluate to no match.
+- **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
+- **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
+- **Numeric accumulators:** `$sum` and `$avg` count only actual numbers. `null`, strings (including numeric strings), booleans and `NaN` are ignored; `$avg` returns `null` when a group has no numeric values.
+
 ## Field Projection
 
 Control which fields are returned in results.
@@ -717,7 +732,7 @@ const ordersWithUsers = orders.aggregate([
 ]);
 ```
 
-> **Note:** The `from` parameter can be either a Qar instance or a plain array of objects.
+> **Note:** The `from` parameter can be either a Qar instance or a plain array of objects. Both `localField` and `foreignField` support dot notation for nested fields.
 
 ## Examples
 

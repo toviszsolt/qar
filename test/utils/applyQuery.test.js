@@ -152,9 +152,9 @@ describe('applyQuery', () => {
     expect(applyQuery(a, { name: { $regex: '^a' } })).toEqual([]);
   });
 
-  test.concurrent('unknown operator yields no match (safety)', () => {
+  test.concurrent('unknown nested operator throws', () => {
     const a = [{ x: 1 }];
-    expect(() => applyQuery(a, { x: { $unknown: 1 } })).toThrow();
+    expect(() => applyQuery(a, { x: { $unknown: 1 } })).toThrow(/unknown query operator/);
   });
 
   test.concurrent('logical operator type mismatch is ignored', () => {
@@ -348,10 +348,10 @@ describe('applyQuery', () => {
     expect(applyQuery(a2, { arr: { $elemMatch: { x: 1 } } })).toEqual([]);
   });
 
-  test.concurrent('top-level $regex key returns no match', () => {
+  test.concurrent('unknown top-level operator throws', () => {
     const a = [{ name: 'Alice' }];
-    expect(() => applyQuery(a, { $regex: '^A' })).not.toThrow();
-    expect(applyQuery(a, { $regex: '^A' })).toEqual([]);
+    expect(() => applyQuery(a, { $regex: '^A' })).toThrow(/unknown query operator/);
+    expect(() => applyQuery([], { $unknown: 1 })).toThrow(/unknown query operator/);
   });
 
   test.concurrent('$regex with valid options and short value executes regex', () => {
@@ -596,5 +596,17 @@ describe('applyQuery', () => {
   test.concurrent('plain object field condition uses object equality fallback', () => {
     const a = [{ x: { a: 1, b: 2 } }, { x: { a: 1, b: 3 } }];
     expect(applyQuery(a, { x: { a: 1, b: 2 } })).toEqual([{ x: { a: 1, b: 2 } }]);
+  });
+
+  test.concurrent('plain object condition ignores key order and distinguishes undefined', () => {
+    const a = [{ x: { a: 1, b: 2 } }];
+    expect(applyQuery(a, { x: { b: 2, a: 1 } })).toEqual([a[0]]);
+
+    const b = [{ x: {} }, { x: { a: undefined } }];
+    expect(applyQuery(b, { x: { a: undefined } })).toEqual([b[1]]);
+  });
+
+  test.concurrent('matches throws on unknown operator', () => {
+    expect(() => matches({ x: 1 }, { $unknown: 1 })).toThrow(/unknown query operator/);
   });
 });

@@ -2,6 +2,13 @@
 
 Compact guidance for working in this repo (qarjs — MongoDB-style queries for plain JS arrays).
 
+## Source of truth
+
+- **The runtime source under `src/` is the source of truth.** `src/qar.d.ts` is **documentation only**: it describes the public API for editors and TypeScript users, but it never defines behavior and is never validated by a type-check step.
+- Never change runtime behavior to match a `.d.ts` declaration. If the two disagree, the `.d.ts` is wrong and must be corrected.
+- `src/qar.js` has a **single default export** (`export default class Qar`). Do not add a named `Qar` export or export internal classes (`QueryCursor` etc.) just because a declaration file suggests them.
+- Public API changes are decided in `src/*.js` first; `src/qar.d.ts`, `README.md` and `USE-CASES.md` follow afterwards.
+
 ## Package manager & commands
 
 - Use **yarn** (there is a `yarn.lock`; CI runs `yarn install --ignore-engines`). Do not use npm/pnpm scripts.

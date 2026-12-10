@@ -92,6 +92,10 @@ describe('expressions extensions', () => {
     expect(sw).toBe('ok');
   });
 
+  test('unknown expression operator throws', () => {
+    expect(() => evaluateExpression({ $unknown: 1 })).toThrow(/unknown operator/);
+  });
+
   test('empty expr, $not, $reduce non-array and $cond object form', () => {
     expect(evaluateExpression({})).toBe(false);
     expect(evaluateExpression({ $not: { $eq: [1, 1] } })).toBe(false);
@@ -149,8 +153,8 @@ describe('expressions extensions', () => {
     // $ifNull with array
     expect(evaluateExpression({ $ifNull: [null, 'fallback'] })).toBe('fallback');
 
-    // unknown op falls through to false
-    expect(evaluateExpression({ $thisOpDoesNotExist: 1 })).toBe(false);
+    // unknown operator is rejected
+    expect(() => evaluateExpression({ $thisOpDoesNotExist: 1 })).toThrow(/unknown operator/);
   });
 
   test('$and and $or with array operands', () => {

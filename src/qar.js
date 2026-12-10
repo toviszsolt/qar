@@ -43,7 +43,7 @@ export default class Qar {
           : objValueResolve(item, field);
       if (itemValue !== undefined) distinctItems.add(itemValue);
     }
-    return Array.from(distinctItems);
+    return Array.from(distinctItems).map((value) => objClone(value));
   }
 
   aggregate(pipeline = []) {

@@ -40,8 +40,8 @@ class QueryCursor {
     const sorted = this._sortSpec ? sortDocuments(queried, this._sortSpec) : queried;
     const skipped = this._skip && this._skip > 0 ? sorted.slice(this._skip) : sorted;
     const limited = this._limit != null ? skipped.slice(0, this._limit) : skipped;
-    const projected = this._projection ? projectCollection(limited, this._projection, this._query) : limited;
-    return projected;
+    // projectCollection also deep-copies results when no projection is set.
+    return projectCollection(limited, this._projection, this._query);
   }
 
   static from(items, query = {}, projection = null, options = {}) {

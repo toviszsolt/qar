@@ -356,8 +356,8 @@ const evaluateExpression = (expr, ctx) => {
     if (res !== undefined) return res.handled ? res.result : res;
   }
 
-  if (typeof op === 'string' && op.startsWith('$')) {
-    return false;
+  if (op.startsWith('$')) {
+    throw new Error(`[expressions] unknown operator: ${op}`);
   }
 
   const out = {};

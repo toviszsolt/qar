@@ -4,7 +4,8 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "resolveJsonModule": true,
-    "checkJs": true
+    "checkJs": true,
+    "noImplicitAny": false
   },
   "exclude": ["node_modules", "dist", "coverage"]
 }

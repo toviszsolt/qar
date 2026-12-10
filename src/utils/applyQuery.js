@@ -1,12 +1,22 @@
 import { evaluateExpression } from './expressions.js';
-import { deepEqual, objClone, objValueResolve } from './object.js';
+import { deepEqual, objValueResolve } from './object.js';
 import { typeOf } from './typeOf.js';
 
 const throwError = (...args) => {
   throw new Error(args.join(' '));
 };
 
-const OPERATORS = Object.freeze({
+const queryOperators = ['$and', '$or', '$nor', '$not', '$expr'];
+
+const assertKnownQueryKeys = (query) => {
+  for (const key of Object.keys(query)) {
+    if (key.startsWith('$') && !queryOperators.includes(key)) {
+      throwError('[applyQuery] unknown query operator:', key);
+    }
+  }
+};
+
+const operators = Object.freeze({
   $eq: (value, expected) => deepEqual(value, expected),
 
   $ne: (value, expected) => !deepEqual(value, expected),
@@ -101,26 +111,30 @@ const evaluateCondition = (value, condition) => {
   }
 
   const keys = Object.keys(condition);
-  const operatorKeys = keys.filter((k) => Object.prototype.hasOwnProperty.call(OPERATORS, k));
-  const hasDollarKeys = keys.some((k) => typeOf(k) === 'string' && k.startsWith('$') && k !== '$options');
+  for (const key of keys) {
+    if (key.startsWith('$') && key !== '$options' && !Object.prototype.hasOwnProperty.call(operators, key)) {
+      throwError('[applyQuery] unknown query operator:', key);
+    }
+  }
+
+  const operatorKeys = keys.filter((k) => Object.prototype.hasOwnProperty.call(operators, k));
 
   if (operatorKeys.length === 0) {
-    if (hasDollarKeys) {
-      throwError('[applyQuery] no recognized operators in condition:', JSON.stringify(condition));
-    }
-    return JSON.stringify(value) === JSON.stringify(condition);
+    return deepEqual(value, condition);
   }
 
   return operatorKeys.every((operatorKey) => {
     if (operatorKey === '$regex') {
-      return OPERATORS[operatorKey](value, condition[operatorKey], condition.$options);
+      return operators[operatorKey](value, condition[operatorKey], condition.$options);
     }
-    return OPERATORS[operatorKey](value, condition[operatorKey]);
+    return operators[operatorKey](value, condition[operatorKey]);
   });
 };
 
 const matches = (el, query) => {
   if (typeOf(query) !== 'object' || query == null) return false;
+
+  assertKnownQueryKeys(query);
 
   if (query.$and !== undefined) {
     if (typeOf(query.$and) !== 'array') return false;
@@ -147,14 +161,14 @@ const matches = (el, query) => {
   }
 
   for (const key of Object.keys(query)) {
-    if (['$and', '$or', '$not', '$nor', '$expr'].includes(key)) continue;
+    if (queryOperators.includes(key)) continue;
 
     const condition = query[key];
     const value = objValueResolve(el, key);
 
     if (
-      (key === '$regex' ||
-        (typeOf(condition) === 'object' && Object.prototype.hasOwnProperty.call(condition, '$regex'))) &&
+      typeOf(condition) === 'object' &&
+      Object.prototype.hasOwnProperty.call(condition, '$regex') &&
       typeOf(value) !== 'string'
     ) {
       return false;
@@ -170,6 +184,8 @@ const applyQuery = (collection = [], query, options = {}) => {
   const dataSet = collection || [];
 
   if (typeOf(query) !== 'object') return dataSet;
+
+  assertKnownQueryKeys(query);
 
   if (query.$and !== undefined && typeOf(query.$and) !== 'array') {
     throwError('[applyQuery] $and should be an array, ignoring as combinator:', query.$and);
@@ -206,7 +222,7 @@ const applyQuery = (collection = [], query, options = {}) => {
         const idx = indexes[key];
         const candidates = idx.get(lookupValue);
         if (candidates && candidates.length) {
-          return candidates.filter((el) => matches(el, query)).map((r) => objClone(r));
+          return candidates.filter((el) => matches(el, query));
         }
         // Index had no candidates for this value; fall through to a full scan
         // since the index is only a hint and may be incomplete.

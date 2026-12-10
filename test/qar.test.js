@@ -1,6 +1,12 @@
 import Qar from '../src/qar.js';
+import * as qarModule from '../src/qar.js';
 
 describe('Qar convenience methods', () => {
+  test('the module exposes only the default export', () => {
+    expect(Object.keys(qarModule)).toEqual(['default']);
+    expect(qarModule.default).toBe(Qar);
+  });
+
   test('constructor throws on non-array', () => {
     // @ts-ignore
     expect(() => new Qar({})).toThrow(TypeError);
@@ -37,6 +43,36 @@ describe('Qar convenience methods', () => {
     out[0].nested.x = 999;
     // source array must remain unchanged
     expect(q.toArray()[0].nested.x).toBe(1);
+  });
+
+  test('find results are deep copies', () => {
+    const q = new Qar(items);
+    const res = q.find({ id: 1 }).toArray();
+    res[0].nested.x = 999;
+    expect(q.toArray()[0].nested.x).toBe(1);
+  });
+
+  test('indexed find results are deep copies', () => {
+    const source = [{ id: 1, nested: { x: 1 } }];
+    const q = new Qar(source);
+    const index = new Map([[1, source]]);
+    const res = q.find({ id: 1 }, null, { indexes: { id: index } }).toArray();
+    res[0].nested.x = 999;
+    expect(source[0].nested.x).toBe(1);
+  });
+
+  test('findOne result is a deep copy', () => {
+    const q = new Qar(items);
+    const res = q.findOne({ id: 1 });
+    res.nested.x = 999;
+    expect(q.toArray()[0].nested.x).toBe(1);
+  });
+
+  test('distinct returns deep copies of object values', () => {
+    const q = new Qar([{ meta: { tag: 'a' } }, { meta: { tag: 'b' } }]);
+    const res = q.distinct('meta');
+    res[0].tag = 'changed';
+    expect(q.toArray()[0].meta.tag).toBe('a');
   });
 
   test('findOne returns object or null', () => {

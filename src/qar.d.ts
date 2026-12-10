@@ -254,7 +254,7 @@ export type Pipeline<T = any> = Array<
  *  .toArray();
  * // results: [{ name: 'Alice' }]
  */
-export class QueryCursor<T = any> {
+declare class QueryCursor<T = any> {
   /**
    * Creates a new QueryCursor instance with the given items, query, and projection.
    * @param {T[]} [items] - The array of items to query. Defaults to an empty array.
@@ -383,7 +383,7 @@ export class QueryCursor<T = any> {
  * // results: [{ name: 'Alice' }, { name: 'Charlie' }]
  *
  */
-export class Qar<T = any> {
+declare class Qar<T = any> {
   /**
    * Creates a new Qar instance with the given array of items.
    * @param {T[]} [items] - The array of items to query. Defaults to an empty array.
@@ -507,16 +507,16 @@ export class Qar<T = any> {
   aggregate<R = any>(pipeline?: Pipeline<T>): R[];
 
   /**
-   * Converts the current query results to an array.
-   * @returns An array of items matching the current query and projection.
+   * Returns a deep copy of the raw array backing this instance.
+   * @returns A deep copy of the original items, independent of any query or projection.
    * @example
    * const items = [
    *  { name: 'Alice', age: 30 },
    *  { name: 'Bob', age: 25 },
    * ];
    * const q = new Qar(items);
-   * const results = q.find({ age: { $gt: 28 } }, { name: 1 }).toArray();
-   * // results: [{ name: 'Alice' }]
+   * const results = q.toArray();
+   * // results: [{ name: 'Alice', age: 30 }, { name: 'Bob', age: 25 }]
    */
   toArray(): T[];
 }

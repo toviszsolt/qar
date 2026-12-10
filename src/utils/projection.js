@@ -1,5 +1,5 @@
 import { evaluateCondition } from './applyQuery.js';
-import { getByPath, objClone, objValueResolve, setByPath } from './object.js';
+import { deleteByPath, getByPath, objClone, objValueResolve, setByPath } from './object.js';
 import { typeOf } from './typeOf.js';
 
 const collectArrayFieldConditions = (query, arrayField, acc = []) => {
@@ -31,12 +31,6 @@ const collectArrayFieldConditions = (query, arrayField, acc = []) => {
   }
 
   return acc;
-};
-
-const isProjectionSpec = (v) => {
-  if (v === 1 || v === 0) return true;
-  if (typeOf(v) !== 'object') return false;
-  return Object.keys(v).every((k) => !k.startsWith('$') && isProjectionSpec(v[k]));
 };
 
 const makePositionalPredicate = (query, arrayField) => {
@@ -131,24 +125,14 @@ const projectItem = (item = {}, projection, query = null) => {
       }
     }
 
-    if (projection._id !== 0 && Object.prototype.hasOwnProperty.call(item, '_id')) result._id = item._id;
+    if (projection._id !== 0 && Object.prototype.hasOwnProperty.call(item, '_id')) result._id = objClone(item._id);
     return result;
   }
 
   for (const key of Object.keys(item)) result[key] = objClone(item[key]);
 
   for (const key of keys) {
-    const spec = projection[key];
-    if (spec === 0) {
-      const parts = key.split('.');
-      if (parts.length === 1) delete result[key];
-      else {
-        const last = parts.pop();
-        const parentPath = parts.join('.');
-        const parent = getByPath(result, parentPath);
-        if (parent && Object.prototype.hasOwnProperty.call(parent, last)) delete parent[last];
-      }
-    }
+    if (projection[key] === 0) deleteByPath(result, key);
   }
   return result;
 };
@@ -159,4 +143,4 @@ const projectCollection = (items = [], projection, query = null) => {
   return items.map((it) => projectItem(it, projection, query));
 };
 
-export { isProjectionSpec, projectCollection, projectItem };
+export { projectCollection, projectItem };

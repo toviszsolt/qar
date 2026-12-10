@@ -1,17 +1,47 @@
 import { applyQuery } from './applyQuery.js';
 import { evaluateExpression } from './expressions.js';
-import { getParentForPath, isSafeKey, objClone, objValueResolve, setByPath, sortObjectKeys } from './object.js';
+import { deleteByPath, isPlainObject, objClone, objValueResolve, setByPath, sortDocuments } from './object.js';
 import { typeOf } from './typeOf.js';
 
-const parseUnwindSpec = (source) => {
-  if (typeOf(source) === 'string') return { path: source, preserveNull: false };
-  if (typeOf(source) === 'object') {
-    return {
-      path: source.path || source.$path || source.field,
-      preserveNull: !!source.preserveNullAndEmptyArrays,
-    };
+const canonicalKey = (value) => {
+  const type = typeOf(value);
+
+  if (type === 'array') {
+    const parts = [];
+    for (let i = 0; i < value.length; i++) parts.push(canonicalKey(value[i]));
+    return `array:[${parts.join(',')}]`;
   }
-  return { path: undefined, preserveNull: false };
+
+  if (type === 'object') {
+    if (!isPlainObject(value)) throw new Error('[aggregate] unsupported key value: non-plain object');
+
+    return `object:{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalKey(value[key])}`)
+      .join(',')}}`;
+  }
+
+  if (type === 'date') return `date:${value.getTime()}`;
+  if (type === 'string') return `string:${JSON.stringify(value)}`;
+  if (type === 'number') return `number:${String(value)}`;
+  if (type === 'boolean') return `boolean:${value}`;
+  if (type === 'null' || type === 'undefined') return `${type}:${type}`;
+
+  throw new Error(`[aggregate] unsupported key value: ${type}`);
+};
+
+const parseUnwindSpec = (source) => {
+  const type = typeOf(source);
+  let path;
+
+  if (type === 'string') path = source;
+  else if (type === 'object') path = source.path || source.$path || source.field;
+
+  if (typeOf(path) !== 'string' || !path || path === '$') {
+    throw new Error('[aggregate] invalid $unwind spec: path');
+  }
+
+  return { path, preserveNull: !!source.preserveNullAndEmptyArrays };
 };
 
 const getValueFromSpec = (doc, valSpec) => {
@@ -20,49 +50,33 @@ const getValueFromSpec = (doc, valSpec) => {
   return evaluateExpression(valSpec, doc);
 };
 
+const numericValue = (doc, valSpec) => {
+  const value = getValueFromSpec(doc, valSpec);
+  return typeOf(value) === 'number' && !Number.isNaN(value) ? value : undefined;
+};
+
+const unset = Symbol('unset');
+
 const unwindStage = (docs, spec) => {
   const { path: rawPath, preserveNull } = parseUnwindSpec(spec);
-
-  if (!rawPath) return docs;
-
   const path = rawPath.startsWith('$') ? rawPath.slice(1) : rawPath;
   const out = [];
+
+  const pushCopy = (doc, value) => {
+    const copy = objClone(doc);
+    setByPath(copy, path, value, true);
+    out.push(copy);
+  };
 
   for (const doc of docs) {
     const arr = objValueResolve(doc == null ? {} : doc, path);
 
-    if (typeOf(arr) !== 'array') {
-      if (preserveNull) {
-        const copy = objClone(doc);
-        const parts = path.split('.');
-        const parent = getParentForPath(copy, parts);
-        const lastKey = parts[parts.length - 1];
-        if (isSafeKey(lastKey) && parent != null) parent[lastKey] = null;
-        out.push(copy);
-      }
+    if (typeOf(arr) !== 'array' || arr.length === 0) {
+      if (preserveNull) pushCopy(doc, null);
       continue;
     }
 
-    if (arr.length === 0) {
-      if (preserveNull) {
-        const copy = objClone(doc);
-        const parts = path.split('.');
-        const parent = getParentForPath(copy, parts);
-        const lastKey = parts[parts.length - 1];
-        if (isSafeKey(lastKey) && parent != null) parent[lastKey] = null;
-        out.push(copy);
-      }
-      continue;
-    }
-
-    for (const el of arr) {
-      const copy = objClone(doc);
-      const parts = path.split('.');
-      const parent = getParentForPath(copy, parts);
-      const lastKey = parts[parts.length - 1];
-      if (isSafeKey(lastKey) && parent != null) parent[lastKey] = el;
-      out.push(copy);
-    }
+    for (const el of arr) pushCopy(doc, el);
   }
 
   return out;
@@ -78,7 +92,7 @@ const initializeGroupAccumulator = (idValue, spec) => {
     else if (op === '$avg') init[outField] = { sum: 0, cnt: 0 };
     else if (op === '$max') init[outField] = undefined;
     else if (op === '$min') init[outField] = undefined;
-    else if (op === '$first') init[outField] = undefined;
+    else if (op === '$first') init[outField] = unset;
     else if (op === '$last') init[outField] = undefined;
     else init[outField] = null;
   }
@@ -91,16 +105,15 @@ const updateGroupAccumulator = (groupAccumulator, doc, spec) => {
     const op = Object.keys(expr)[0];
     const valSpec = expr[op];
     if (op === '$sum') {
-      const v = getValueFromSpec(doc, valSpec);
-      groupAccumulator[outField] = (groupAccumulator[outField] || 0) + (Number(v) || 0);
+      const v = numericValue(doc, valSpec);
+      if (v !== undefined) groupAccumulator[outField] += v;
     } else if (op === '$push') {
       const v = getValueFromSpec(doc, valSpec);
       groupAccumulator[outField].push(v);
     } else if (op === '$avg') {
-      const v = getValueFromSpec(doc, valSpec);
-      const num = Number(v);
-      if (!Number.isNaN(num)) {
-        groupAccumulator[outField].sum += num;
+      const v = numericValue(doc, valSpec);
+      if (v !== undefined) {
+        groupAccumulator[outField].sum += v;
         groupAccumulator[outField].cnt += 1;
       }
     } else if (op === '$max') {
@@ -110,7 +123,7 @@ const updateGroupAccumulator = (groupAccumulator, doc, spec) => {
       const v = getValueFromSpec(doc, valSpec);
       if (groupAccumulator[outField] === undefined || v < groupAccumulator[outField]) groupAccumulator[outField] = v;
     } else if (op === '$first') {
-      if (groupAccumulator[outField] === undefined) {
+      if (groupAccumulator[outField] === unset) {
         const v = getValueFromSpec(doc, valSpec);
         groupAccumulator[outField] = v;
       }
@@ -121,16 +134,12 @@ const updateGroupAccumulator = (groupAccumulator, doc, spec) => {
   }
 };
 
-const finalizeGroupResults = (groups, spec) => {
+const finalizeGroupResults = (groups, avgFields) => {
   const out = [];
   for (const groupValue of groups.values()) {
-    for (const [k, val] of Object.entries(groupValue)) {
-      const specItem = spec[k];
-      if (!specItem) continue;
-      const op = Object.keys(specItem)[0];
-      if (op === '$avg') {
-        groupValue[k] = val.cnt === 0 ? null : val.sum / val.cnt;
-      }
+    for (const field of avgFields) {
+      const { sum, cnt } = groupValue[field];
+      groupValue[field] = cnt === 0 ? null : sum / cnt;
     }
     out.push(groupValue);
   }
@@ -139,6 +148,10 @@ const finalizeGroupResults = (groups, spec) => {
 
 const groupStage = (docs, spec) => {
   const groups = new Map();
+  const avgFields = Object.entries(spec)
+    .filter(([field, expr]) => field !== '_id' && Object.keys(expr)[0] === '$avg')
+    .map(([field]) => field);
+
   for (const d of docs) {
     const idValue =
       spec._id === null
@@ -149,32 +162,14 @@ const groupStage = (docs, spec) => {
             ? evaluateExpression(spec._id, d)
             : spec._id;
 
-    const keyStr = typeOf(idValue) === 'object' ? JSON.stringify(sortObjectKeys(idValue)) : String(idValue);
-    if (!groups.has(keyStr)) {
-      groups.set(keyStr, initializeGroupAccumulator(idValue, spec));
+    const key = canonicalKey(idValue);
+    if (!groups.has(key)) {
+      groups.set(key, initializeGroupAccumulator(idValue, spec));
     }
-    const groupAccumulator = groups.get(keyStr);
+    const groupAccumulator = groups.get(key);
     updateGroupAccumulator(groupAccumulator, d, spec);
   }
-  return finalizeGroupResults(groups, spec);
-};
-
-const sortStage = (docs, spec) => {
-  if (typeOf(spec) !== 'object') return docs;
-  const keys = Object.keys(spec);
-  return docs.slice().sort((a, b) => {
-    for (const k of keys) {
-      const dir = spec[k] === -1 ? -1 : 1;
-      const va = objValueResolve(a, k);
-      const vb = objValueResolve(b, k);
-      if (va == null && vb == null) continue;
-      if (va == null) return -1 * dir;
-      if (vb == null) return 1 * dir;
-      if (va < vb) return -1 * dir;
-      if (va > vb) return 1 * dir;
-    }
-    return 0;
-  });
+  return finalizeGroupResults(groups, avgFields);
 };
 
 const projectStage = (docs, spec) => {
@@ -202,18 +197,7 @@ const projectStage = (docs, spec) => {
     for (const key of Object.keys(d)) out[key] = d[key];
 
     for (const [k, v] of Object.entries(spec)) {
-      if (v === 0) {
-        const parts = k.split('.');
-        const last = parts.pop();
-        let parent = out;
-
-        for (const part of parts) {
-          if (parent == null) break;
-          parent = parent[part];
-        }
-
-        if (parent && last in parent) delete parent[last];
-      }
+      if (v === 0) deleteByPath(out, k);
     }
 
     return out;
@@ -231,42 +215,52 @@ const limitStage = (docs, n) => {
 };
 
 const lookupStage = (docs, spec) => {
-  const { from, localField, foreignField, as } = spec;
-  if (!from || !localField || !foreignField || !as) return docs;
+  if (typeOf(spec) !== 'object') throw new Error('[aggregate] invalid $lookup spec');
 
-  const foreignCollection =
-    typeOf(from) === 'array' ? from : from && typeOf(from._items) === 'array' ? from._items : [];
+  const { from, localField, foreignField, as } = spec;
+  const fromIsArray = typeOf(from) === 'array';
+  const fromIsCollection = typeOf(from) === 'object' && typeOf(from._items) === 'array';
+
+  if (!fromIsArray && !fromIsCollection) throw new Error('[aggregate] invalid $lookup spec: from');
+  if (typeOf(localField) !== 'string' || !localField) throw new Error('[aggregate] invalid $lookup spec: localField');
+  if (typeOf(foreignField) !== 'string' || !foreignField)
+    throw new Error('[aggregate] invalid $lookup spec: foreignField');
+  if (typeOf(as) !== 'string' || !as) throw new Error('[aggregate] invalid $lookup spec: as');
+
+  const foreignCollection = fromIsArray ? from : from._items;
   const foreignMap = new Map();
   for (const item of foreignCollection) {
-    const key = item[foreignField];
-    if (key !== undefined) {
+    const foreignValue = objValueResolve(item, foreignField);
+    if (foreignValue !== undefined) {
+      const key = canonicalKey(foreignValue);
       if (!foreignMap.has(key)) foreignMap.set(key, []);
       foreignMap.get(key).push(objClone(item));
     }
   }
 
   return docs.map((doc) => {
-    const localValue = doc[localField];
-    const matched = localValue !== undefined ? foreignMap.get(localValue) || [] : [];
+    const localValue = objValueResolve(doc, localField);
+    const matched = localValue !== undefined ? foreignMap.get(canonicalKey(localValue)) || [] : [];
     return { ...objClone(doc), [as]: matched };
   });
 };
 
 const aggregate = (docs = [], pipeline = []) => {
   const initial = typeOf(docs) === 'array' ? docs.slice() : [];
-  return pipeline.reduce((cur, stage) => {
+  const result = pipeline.reduce((cur, stage) => {
     const key = Object.keys(stage)[0];
     const spec = stage[key];
     if (key === '$match') return applyQuery(cur, spec);
     if (key === '$unwind') return unwindStage(cur, spec);
     if (key === '$group') return groupStage(cur, spec);
-    if (key === '$sort') return sortStage(cur, spec);
+    if (key === '$sort') return sortDocuments(cur, spec);
     if (key === '$project') return projectStage(cur, spec);
     if (key === '$limit') return limitStage(cur, spec);
     if (key === '$skip') return skipStage(cur, spec);
     if (key === '$lookup') return lookupStage(cur, spec);
-    return cur;
+    throw new Error(`[aggregate] unknown pipeline stage: ${key}`);
   }, initial);
+  return result.map((doc) => objClone(doc));
 };
 
 export { aggregate };

@@ -139,7 +139,7 @@ describe('aggregate extended', () => {
     expect(res[0].weird).toBeNull();
   });
 
-  test('unwind getPath variants and empty spec, sort null, project exclusion with expressions', () => {
+  test('unwind getPath variants and empty spec rejection, sort null, project exclusion with expressions', () => {
     const docs = new Qar([
       { id: 1, tags: ['x', 'y'], val: 2 },
       { id: 2, val: 3 },
@@ -155,9 +155,8 @@ describe('aggregate extended', () => {
     const unwound3 = docs.aggregate([{ $unwind: { field: '$tags' } }]);
     expect(unwound3.length).toBeGreaterThanOrEqual(1);
 
-    // unwind with empty object spec should return original docs
-    const unwoundEmpty = docs.aggregate([{ $unwind: {} }]);
-    expect(unwoundEmpty.length).toBe(docs.count());
+    // unwind with empty object spec is rejected
+    expect(() => docs.aggregate([{ $unwind: {} }])).toThrow(/invalid \$unwind spec/);
 
     // sort with non-object spec returns docs unchanged
     const sorted = docs.aggregate([{ $sort: null }]);
@@ -174,10 +173,8 @@ describe('aggregate extended', () => {
     const s1 = docs.aggregate([{ $unwind: '$tags' }]);
     expect(Array.isArray(s1)).toBe(true);
 
-    // unknown stage should be ignored and return current set
-    const s2 = docs.aggregate([{ $foo: { a: 1 } }]);
-    expect(Array.isArray(s2)).toBe(true);
-    expect(s2.length).toBe(docs.count());
+    // unknown stages are rejected instead of silently ignored
+    expect(() => docs.aggregate([{ $foo: { a: 1 } }])).toThrow(/unknown pipeline stage/);
   });
 
   test('group with numeric literal _id', () => {
@@ -258,10 +255,9 @@ describe('aggregate extended', () => {
     // should include the null copy for the first element
     expect(res.some((r) => r === null)).toBe(true);
 
-    // numeric spec should be treated as invalid and return original docs
+    // numeric spec is rejected
     // @ts-ignore
-    const resNum = docs.aggregate([{ $unwind: 5 }]);
-    expect(resNum.length).toBe(docs.count());
+    expect(() => docs.aggregate([{ $unwind: 5 }])).toThrow(/invalid \$unwind spec/);
   });
 
   test('group $avg with missing field yields null result (cnt === 0)', () => {
@@ -281,20 +277,54 @@ describe('aggregate extended', () => {
     expect(res[0].exprAvg).toBe((1 * 2 + 3 * 2) / 2);
   });
 
+  test('$avg ignores non-numeric values instead of coercing them to zero', () => {
+    const res = aggregate(
+      [
+        { k: 'a', v: 10 },
+        { k: 'a', v: null },
+        { k: 'a', v: '' },
+        { k: 'a', v: '30' },
+        { k: 'a', v: false },
+        { k: 'a', v: NaN },
+        { k: 'a', v: 20 },
+      ],
+      [{ $group: { _id: '$k', avg: { $avg: '$v' }, total: { $sum: '$v' } } }],
+    );
+    expect(res[0].avg).toBe(15);
+    expect(res[0].total).toBe(30);
+  });
+
+  test('$first keeps an explicit undefined first value', () => {
+    const res = aggregate(
+      [
+        { k: 'explicit', v: undefined, id: 1 },
+        { k: 'explicit', v: 5, id: 2 },
+        { k: 'missing', id: 3 },
+        { k: 'missing', v: 7, id: 4 },
+      ],
+      [{ $group: { _id: '$k', first: { $first: '$v' } } }],
+    );
+    expect(res).toStrictEqual([
+      { _id: 'explicit', first: undefined },
+      { _id: 'missing', first: undefined },
+    ]);
+  });
+
   test('sort comparator returns 0 for equal keys', () => {
     const data = new Qar([{ id: 1 }, { id: 1 }]);
     const res = data.aggregate([{ $sort: { id: 1 } }]);
     expect(res.length).toBe(2);
   });
 
-  test('unwind with null/non-string spec returns original docs', () => {
+  test('unwind rejects null, empty and non-string paths', () => {
     const docs = new Qar([{ id: 1, tags: ['a'] }, { id: 2 }]);
-    // null spec should be treated as invalid and return original
-    const resNull = docs.aggregate([{ $unwind: null }]);
-    expect(resNull.length).toBe(docs.count());
+    expect(() => docs.aggregate([{ $unwind: null }])).toThrow(/invalid \$unwind spec/);
     // @ts-ignore
-    const resNum = docs.aggregate([{ $unwind: 0 }]);
-    expect(resNum.length).toBe(docs.count());
+    expect(() => docs.aggregate([{ $unwind: 0 }])).toThrow(/invalid \$unwind spec/);
+    expect(() => docs.aggregate([{ $unwind: '' }])).toThrow(/invalid \$unwind spec/);
+    expect(() => docs.aggregate([{ $unwind: '$' }])).toThrow(/invalid \$unwind spec/);
+    // @ts-ignore
+    expect(() => docs.aggregate([{ $unwind: { path: 5 } }])).toThrow(/invalid \$unwind spec/);
   });
 
   test('group by object _id creates separate groups via JSON.stringify', () => {
@@ -325,8 +355,14 @@ describe('aggregate extended', () => {
     expect(res.length).toBe(3);
   });
 
-  test('$sum treats non-numeric as zero (Number(v) || 0 branch)', () => {
-    const data = new Qar([{ k: 'x' }, { k: 'x', v: 'not-a-number' }]);
+  test('$sum ignores non-numeric values', () => {
+    const data = new Qar([
+      { k: 'x' },
+      { k: 'x', v: 'not-a-number' },
+      { k: 'x', v: '5' },
+      { k: 'x', v: null },
+      { k: 'x', v: true },
+    ]);
     const res = data.aggregate([{ $group: { _id: '$k', total: { $sum: '$v' } } }]);
     expect(res.length).toBe(1);
     expect(res[0].total).toBe(0);
@@ -342,6 +378,13 @@ describe('aggregate extended', () => {
     const docs = new Qar([{ id: 1, meta: { tags: [] } }]);
     const res = docs.aggregate([{ $unwind: { path: '$meta.tags', preserveNullAndEmptyArrays: true } }]);
     expect(res).toEqual([{ id: 1, meta: { tags: null } }]);
+  });
+
+  test('unwind does not partially write through an unsafe path segment', () => {
+    const doc = { a: { constructor: { b: [1, 2] } } };
+    const res = new Qar([doc]).aggregate([{ $unwind: '$a.constructor.b' }]);
+    expect(res).toEqual([doc, doc]);
+    expect(Object.prototype.hasOwnProperty.call(res[0].a, 'b')).toBe(false);
   });
 
   test('aggregate $project builds nested output from dotted include path', () => {
@@ -455,12 +498,65 @@ describe('aggregate extended', () => {
     expect(res[0].user).toEqual([]);
   });
 
-  test('$lookup with invalid spec returns original docs', () => {
+  test('$lookup resolves dotted localField and foreignField paths', () => {
+    const orders = new Qar([{ id: 1, customer: { ref: { userId: 10 } } }]);
+    const profiles = [{ profile: { id: 10 }, name: 'Alice' }];
+    const res = orders.aggregate([
+      { $lookup: { from: profiles, localField: 'customer.ref.userId', foreignField: 'profile.id', as: 'owner' } },
+    ]);
+    expect(res[0].owner).toEqual([{ profile: { id: 10 }, name: 'Alice' }]);
+  });
+
+  test('$lookup matches documents and arrays structurally', () => {
+    const orders = new Qar([
+      { id: 1, key: { a: 1, b: [2, 3] } },
+      { id: 2, key: { b: [2, 3], a: 1 } },
+      { id: 3, key: [] },
+    ]);
+    const targets = [
+      { _id: { b: [2, 3], a: 1 }, label: 'match' },
+      { _id: [], label: 'empty' },
+    ];
+    const res = orders.aggregate([{ $lookup: { from: targets, localField: 'key', foreignField: '_id', as: 'hit' } }]);
+    expect(res[0].hit).toEqual([{ _id: { b: [2, 3], a: 1 }, label: 'match' }]);
+    expect(res[1].hit).toEqual([{ _id: { b: [2, 3], a: 1 }, label: 'match' }]);
+    expect(res[2].hit).toEqual([{ _id: [], label: 'empty' }]);
+  });
+
+  test('$lookup does not match different primitive types', () => {
+    const orders = new Qar([{ id: 1, key: 1 }]);
+    const targets = [{ _id: '1', label: 'string' }];
+    const res = orders.aggregate([{ $lookup: { from: targets, localField: 'key', foreignField: '_id', as: 'hit' } }]);
+    expect(res[0].hit).toEqual([]);
+  });
+
+  test('$lookup rejects invalid specs', () => {
     const orders = new Qar([{ orderId: 1, userId: 10 }]);
     const users = new Qar([{ _id: 10, name: 'Alice' }]);
-    const res = orders.aggregate([{ $lookup: { from: users } }]);
-    expect(res[0].orderId).toBe(1);
-    expect(res[0].user).toBeUndefined();
+    const invalidSpecs = [
+      null,
+      { from: users },
+      { from: users, localField: 'userId', foreignField: '_id' },
+      { from: users, localField: 'userId', as: 'user' },
+      { from: users, foreignField: '_id', as: 'user' },
+      { from: users, localField: '', foreignField: '_id', as: 'user' },
+      { from: users, localField: 'userId', foreignField: '', as: 'user' },
+      { from: users, localField: 'userId', foreignField: '_id', as: '' },
+      { from: {}, localField: 'userId', foreignField: '_id', as: 'user' },
+      { from: { _items: 'not-an-array' }, localField: 'userId', foreignField: '_id', as: 'user' },
+    ];
+
+    for (const spec of invalidSpecs) {
+      expect(() => orders.aggregate([{ $lookup: spec }])).toThrow(/invalid \$lookup spec/);
+    }
+  });
+
+  test('$match-only pipeline returns deep copies', () => {
+    const source = [{ id: 1, nested: { v: 1 } }];
+    const docs = new Qar(source);
+    const res = docs.aggregate([{ $match: { id: 1 } }]);
+    res[0].nested.v = 99;
+    expect(source[0].nested.v).toBe(1);
   });
 
   test('$lookup with Qar instance uses _items', () => {
@@ -478,38 +574,10 @@ describe('aggregate extended', () => {
     expect(res[0].user).toEqual([]);
   });
 
-  test('$lookup with Qar instance missing _items uses fallback', () => {
-    const orders = new Qar([{ orderId: 1, userId: 10 }]);
-    const users = new Qar([{ _id: 10, name: 'Alice' }]);
-    // Manually clear _items to test fallback
-    users._items = undefined;
-    const res = orders.aggregate([{ $lookup: { from: users, localField: 'userId', foreignField: '_id', as: 'user' } }]);
-    expect(res[0].user).toEqual([]);
-  });
-
   test('$lookup with localValue not in foreignMap returns empty array', () => {
     const orders = new Qar([{ orderId: 1, userId: 999 }]); // userId not in users
     const users = new Qar([{ _id: 10, name: 'Alice' }]);
     const res = orders.aggregate([{ $lookup: { from: users, localField: 'userId', foreignField: '_id', as: 'user' } }]);
-    expect(res[0].user).toEqual([]);
-  });
-
-  test('$lookup with from object lacking _items returns empty join', () => {
-    const orders = new Qar([{ orderId: 1, userId: 10 }]);
-    // from has no _items property -> treated as empty collection, no throw
-    const fromNoItems = { localField: 'userId' };
-    const res = orders.aggregate([
-      { $lookup: { from: fromNoItems, localField: 'userId', foreignField: '_id', as: 'user' } },
-    ]);
-    expect(res[0].user).toEqual([]);
-  });
-
-  test('$lookup with from object whose _items is not an array returns empty join', () => {
-    const orders = new Qar([{ orderId: 1, userId: 10 }]);
-    const fromBadItems = { _items: 'not-an-array' };
-    const res = orders.aggregate([
-      { $lookup: { from: fromBadItems, localField: 'userId', foreignField: '_id', as: 'user' } },
-    ]);
     expect(res[0].user).toEqual([]);
   });
 
@@ -544,7 +612,7 @@ describe('aggregate extended', () => {
       { tags: ['x', 'y'], a: 1, v: 20 },
       { a: 1, tags: ['y', 'x'], v: 5 },
     ]);
-    // sortObjectKeys recurses into arrays; {a:1,tags:['x','y']} and {tags:['x','y'],a:1}
+    // canonicalKey sorts object keys; {a:1,tags:['x','y']} and {tags:['x','y'],a:1}
     // are the same group, but a different array order is a different group.
     const res = data.aggregate([{ $group: { _id: { a: '$a', tags: '$tags' }, total: { $sum: '$v' } } }]);
     const map = {};
@@ -554,14 +622,12 @@ describe('aggregate extended', () => {
     expect(res.length).toBe(2);
   });
 
-  test('$group with object _id containing null value covers sortObjectKeys null branch', () => {
+  test('$group with object _id containing null value groups null separately', () => {
     const data = new Qar([
       { a: 1, tag: null, v: 10 },
       { a: 1, tag: null, v: 20 },
       { a: 1, tag: 'x', v: 5 },
     ]);
-    // _id: { a: '$a', tag: '$tag' } -> resolves to { a: 1, tag: null } etc.
-    // sortObjectKeys recursively called with null via value lookup -> covers line 25 true branch
     const res = data.aggregate([{ $group: { _id: { a: '$a', tag: '$tag' }, total: { $sum: '$v' } } }]);
     const map = {};
     for (const r of res) map[JSON.stringify(r._id)] = r.total;
@@ -570,7 +636,7 @@ describe('aggregate extended', () => {
     expect(res.length).toBe(2);
   });
 
-  test('$group object _id with __proto__ key is filtered by isSafeKey', () => {
+  test('$group object _id with own __proto__ key is a distinct group', () => {
     // Build an object with __proto__ as an own property (object literal __proto__ key
     // triggers the prototype setter; Object.create(null) avoids that).
     const unsafeObj = Object.create(null);
@@ -581,12 +647,9 @@ describe('aggregate extended', () => {
       { a: 1, nested: unsafeObj, v: 10 },
       { a: 1, nested: { b: 2 }, v: 20 },
     ]);
-    // sortObjectKeys isSafeKey skips __proto__ during key string computation,
-    // so both docs produce the same group key and are merged.
+    // canonicalKey only reads own keys, so the unsafe key still distinguishes the groups.
     const res = data.aggregate([{ $group: { _id: { a: '$a', n: '$nested' }, total: { $sum: '$v' } } }]);
-    // Both docs merged into one group (__proto__ filtered out in key computation)
-    expect(res.length).toBe(1);
-    expect(res[0].total).toBe(30);
+    expect(res.map((r) => r.total).sort((x, y) => x - y)).toEqual([10, 20]);
   });
 
   test('$group with array _id normalizes element order', () => {
@@ -595,14 +658,93 @@ describe('aggregate extended', () => {
       { tags: ['y', 'x'], v: 20 },
       { tags: ['x', 'y'], v: 5 },
     ]);
-    // _id is an array; typeOf(array)='array' so sortObjectKeys is NOT called
-    // (only called when typeOf(idValue)==='object'). Array element order is preserved.
+    // canonicalKey encodes arrays element-by-element, so element order is preserved.
     const res = data.aggregate([{ $group: { _id: '$tags', total: { $sum: '$v' } } }]);
     const map = {};
     for (const r of res) map[JSON.stringify(r._id)] = r.total;
     expect(map[JSON.stringify(['x', 'y'])]).toBe(15);
     expect(map[JSON.stringify(['y', 'x'])]).toBe(20);
     expect(res.length).toBe(2);
+  });
+
+  test('$group keys keep primitive types and arrays distinct', () => {
+    const res = aggregate(
+      [
+        { k: 1, v: 1 },
+        { k: '1', v: 2 },
+        { k: true, v: 4 },
+        { k: 'true', v: 8 },
+        { k: ['a', 'b'], v: 16 },
+        { k: 'a,b', v: 32 },
+      ],
+      [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
+    );
+    expect(res.length).toBe(6);
+    expect(res.map((r) => r.total).sort((a, b) => a - b)).toEqual([1, 2, 4, 8, 16, 32]);
+  });
+
+  test('$group groups equal dates by timestamp and keeps them distinct from strings', () => {
+    const iso = '2020-01-01T00:00:00.000Z';
+    const res = aggregate(
+      [
+        { k: new Date(iso), v: 1 },
+        { k: new Date(iso), v: 2 },
+        { k: iso, v: 4 },
+      ],
+      [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
+    );
+    expect(res.length).toBe(2);
+    expect(res.find((r) => r._id instanceof Date).total).toBe(3);
+    expect(res.find((r) => typeof r._id === 'string').total).toBe(4);
+  });
+
+  test('$group keeps object groups with undefined values distinct from missing keys', () => {
+    const res = aggregate(
+      [
+        { k: { a: undefined }, v: 1 },
+        { k: {}, v: 2 },
+      ],
+      [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
+    );
+    expect(res.map((r) => r.total).sort((a, b) => a - b)).toEqual([1, 2]);
+  });
+
+  test('$group keys keep undefined, NaN and Infinity distinct from lookalike strings', () => {
+    const res = aggregate(
+      [
+        { k: undefined, v: 1 },
+        { k: 'undefined', v: 2 },
+        { k: NaN, v: 4 },
+        { k: 'NaN', v: 8 },
+        { k: Infinity, v: 16 },
+        { k: 'Infinity', v: 32 },
+        { k: null, v: 64 },
+        { k: 'null', v: 128 },
+      ],
+      [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
+    );
+    expect(res.length).toBe(8);
+    expect(res.map((r) => r.total).sort((a, b) => a - b)).toEqual([1, 2, 4, 8, 16, 32, 64, 128]);
+  });
+
+  test('$group object keys are escape-safe for delimiter-heavy strings', () => {
+    const res = aggregate(
+      [
+        { k: { a: 'x",b:string:"y' }, v: 1 },
+        { k: { a: 'x', b: 'y' }, v: 2 },
+      ],
+      [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
+    );
+    expect(res.length).toBe(2);
+  });
+
+  test('$group rejects key values outside the plain-data model', () => {
+    expect(() => aggregate([{ k: BigInt(1) }], [{ $group: { _id: '$k', n: { $sum: 1 } } }])).toThrow(
+      /unsupported key value: bigint/,
+    );
+    expect(() => aggregate([{ k: /x/ }], [{ $group: { _id: '$k', n: { $sum: 1 } } }])).toThrow(
+      /unsupported key value: non-plain object/,
+    );
   });
 
   test('aggregate $project nested object spec includes whole nested object', () => {

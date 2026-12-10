@@ -31,6 +31,13 @@ const getByPath = (obj, path) => {
   }, obj);
 };
 
+const deleteByPath = (obj, path) => {
+  const parts = path.split('.');
+  const last = parts.pop();
+  const parent = parts.length ? getByPath(obj, parts.join('.')) : obj;
+  if (parent != null && Object.prototype.hasOwnProperty.call(parent, last)) delete parent[last];
+};
+
 const setByPath = (obj, path, value, strict = false) => {
   const parts = path.split('.');
   const last = parts.pop();
@@ -51,19 +58,8 @@ const setByPath = (obj, path, value, strict = false) => {
   if (cur != null) cur[last] = value;
 };
 
-const getParentForPath = (root, parts) => {
-  let acc = root;
-  for (const part of parts.slice(0, -1)) {
-    if (acc == null) return acc;
-    if (!isSafeKey(part)) return acc;
-    if (!Object.prototype.hasOwnProperty.call(acc, part) || typeOf(acc[part]) !== 'object') acc[part] = {};
-    acc = acc[part];
-  }
-  return acc;
-};
-
 const sortDocuments = (docs, spec) => {
-  if (!spec || typeOf(docs) !== 'array') return docs;
+  if (!spec || typeOf(spec) !== 'object' || typeOf(docs) !== 'array') return docs;
   const keys = Object.keys(spec);
   return docs.slice().sort((a, b) => {
     for (const k of keys) {
@@ -100,18 +96,6 @@ const objClone = (obj) => {
   }
 
   return obj;
-};
-
-const sortObjectKeys = (value) => {
-  if (value == null) return value;
-  if (typeOf(value) === 'array') return value.map((el) => sortObjectKeys(el));
-  if (typeOf(value) !== 'object') return value;
-  const out = {};
-  for (const k of Object.keys(value).sort()) {
-    if (!isSafeKey(k)) continue;
-    out[k] = sortObjectKeys(value[k]);
-  }
-  return out;
 };
 
 const isPlainObject = (value) => {
@@ -157,8 +141,8 @@ const deepEqual = (a, b) => {
 
 export {
   deepEqual,
+  deleteByPath,
   getByPath,
-  getParentForPath,
   isPlainObject,
   isSafeKey,
   objClone,
@@ -166,5 +150,4 @@ export {
   objValueResolve,
   setByPath,
   sortDocuments,
-  sortObjectKeys,
 };

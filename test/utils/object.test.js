@@ -1,6 +1,6 @@
 import {
+  deleteByPath,
   getByPath,
-  getParentForPath,
   isSafeKey,
   objClone,
   objPathResolve,
@@ -18,6 +18,18 @@ describe('object helpers', () => {
 
   test('getByPath returns undefined for missing path', () => {
     expect(getByPath({}, 'missing.path')).toBeUndefined();
+  });
+
+  test('deleteByPath removes top-level and nested own keys, ignores missing paths', () => {
+    const obj = { a: { b: 1 }, c: 2, nil: null };
+    deleteByPath(obj, 'a.b');
+    expect(obj).toEqual({ a: {}, c: 2, nil: null });
+    deleteByPath(obj, 'a.missing');
+    expect(obj).toEqual({ a: {}, c: 2, nil: null });
+    deleteByPath(obj, 'c');
+    expect(obj).toEqual({ a: {}, nil: null });
+    deleteByPath(obj, 'nil.x');
+    expect(obj).toEqual({ a: {}, nil: null });
   });
 
   const pathResolveCases = [
@@ -98,29 +110,10 @@ describe('object helpers', () => {
     expect(isSafeKey('')).toBe(true);
   });
 
-  test('getParentForPath helper handles null root, missing and non-object props', () => {
-    expect(getParentForPath(null, ['a', 'b'])).toBeNull();
-    const obj = {};
-    const p = getParentForPath(obj, ['a', 'b']);
-    expect(p).toBeDefined();
-    expect(Object.prototype.hasOwnProperty.call(obj, 'a')).toBe(true);
-    const obj2 = { a: 5 };
-    // @ts-ignore
-    const p2 = getParentForPath(obj2, ['a', 'b']);
-    expect(Object.prototype.hasOwnProperty.call(obj2, 'a')).toBe(true);
-    expect(typeof obj2.a).toBe('object');
-  });
-
-  test('getParentForPath rejects __proto__ intermediate key', () => {
-    const obj = {};
-    const res = getParentForPath(obj, ['__proto__', 'polluted']);
-    expect(res).toBe(obj);
-    expect({}.polluted).toBeUndefined();
-  });
-
   test('sortDocuments returns docs unchanged when no sort spec', () => {
     const docs = [{ a: 1 }];
     expect(sortDocuments(docs, null)).toBe(docs);
+    expect(sortDocuments(docs, 'a')).toBe(docs);
     // {} is a valid spec (with no keys) so it returns a new sorted array
     expect(sortDocuments(docs, {})).toEqual(docs);
   });
