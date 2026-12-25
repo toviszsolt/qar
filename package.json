@@ -1,6 +1,6 @@
 {
   "name": "qarjs",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "MongoDB-style queries for plain JavaScript arrays.",
   "keywords": [
     "mongodb",
